@@ -233,6 +233,11 @@ void PowerManager::powerDownRailsForSleep() {
   // gated-rail equivalent, and the wake path (piccoReadId) releases the hold
   // before the reset pulse.
   const uint8_t resetSleepLevel = LOW;
+#elif FREEINK_DEVICE_WS397
+  // The panel rail is PMIC ALDO3 (switched off above), not display.powerEnable,
+  // so the heuristic below would pick HIGH and back-power the off SSD1677.
+  // EpdBus releases the hold before the wake reset pulse.
+  const uint8_t resetSleepLevel = LOW;
 #else
   const uint8_t resetSleepLevel = b.display.powerEnable >= 0 ? LOW : HIGH;
 #endif
@@ -248,7 +253,8 @@ void PowerManager::powerDownRailsForSleep() {
   // IS cut, for the same reason RESET is not held HIGH there: driving an input
   // of an unpowered chip can back-power it through its protection diode.
   // SDCardManager::begin() and BoardConfig::releaseSdRail() drop the hold.
-  if (b.sd.powerEnable < 0) holdRailOff(b.sd.cs, HIGH);
+  // Opt-in per board: see SdPins::holdCsInSleep.
+  if (b.sd.holdCsInSleep && b.sd.powerEnable < 0) holdRailOff(b.sd.cs, HIGH);
   holdRailOff(b.touch.powerEnable, b.touch.powerEnableActiveHigh ? LOW : HIGH);
   // Boards with no touch rail have nothing to cut, so the digitizer would keep
   // scanning all through deep sleep — a GT911 costs several mA there, which on
@@ -269,8 +275,12 @@ void PowerManager::deepSleep() {
   // so a single missed power-down would otherwise stand for the whole night.
   if (s_parkHook) s_parkHook();
 
+  // ESP-IDF 6.1 declares this for the S31 but does not build it.
+#if !CONFIG_IDF_TARGET_ESP32S31
   esp_sleep_config_gpio_isolate();
-#if !FREEINK_MCU_C61
+#endif
+  // Chips that hold single pads through deep sleep (C61, S31) have no global switch.
+#if !SOC_GPIO_SUPPORT_HOLD_SINGLE_IO_IN_DSLP
   gpio_deep_sleep_hold_en();
 #endif
   esp_deep_sleep_start();
